@@ -5,6 +5,10 @@ import type {
   IncomePageAccount,
   IncomePageStats,
 } from "@/lib/income-page-types"
+import type { FundAllocation as PrismaFundAllocation } from "@prisma/client"
+import { FUND_CATEGORIES } from "@/lib/fund-allocation-fields"
+import { computeIncomeAllocationsMinor } from "@/lib/income-allocation"
+import { dollarsToMinor, minorToDollars } from "@/lib/money"
 
 export function createOptimisticIncomeId(): string {
   return `optimistic-${crypto.randomUUID()}`
@@ -112,10 +116,21 @@ export function normalizeIncomeEntryFromApi(entry: IncomeEntry): IncomeEntry {
   }
 }
 
-function categorySlice(income: number, type: string, value: number): number {
-  if (type === "fixed") return value
-  if (type === "percentage") return (income * value) / 100
-  return 0
+/** Adapt the UI allocation shape to the server's so both use one algorithm. */
+function toAllocationRow(
+  allocation: FundAllocation,
+  currencyCode: string,
+): PrismaFundAllocation {
+  const row: Record<string, unknown> = { id: allocation.id }
+  for (const cat of FUND_CATEGORIES) {
+    const type = allocation[`${cat}Type`]
+    const value = Number(allocation[`${cat}Value`]) || 0
+    row[`${cat}Type`] = type
+    row[`${cat}PercentBps`] = type === "percentage" ? Math.round(value * 100) : 0
+    row[`${cat}FixedMinor`] = type === "fixed" ? dollarsToMinor(value, currencyCode) : null
+    row[`${cat}Cap`] = null
+  }
+  return row as unknown as PrismaFundAllocation
 }
 
 /** Account fields used when approximating an income breakdown in the UI. */
@@ -131,6 +146,8 @@ export function computeOptimisticBreakdown(
   options: {
     allocateToBudget: boolean
     account: OptimisticBreakdownAccount
+    /** Used for minor-unit rounding; defaults to a 2-decimal currency. */
+    currencyCode?: string
   },
 ): IncomeBreakdown {
   const { allocateToBudget, account } = options
@@ -152,30 +169,18 @@ export function computeOptimisticBreakdown(
     }
   }
 
-  const fixedCosts = categorySlice(
-    incomeAmount,
-    allocation.fixedCostsType,
-    allocation.fixedCostsValue,
+  const currencyCode = options.currencyCode ?? "USD"
+  const toD = (minor: bigint) => minorToDollars(minor, currencyCode)
+  const alloc = computeIncomeAllocationsMinor(
+    dollarsToMinor(incomeAmount, currencyCode),
+    toAllocationRow(allocation, currencyCode),
+    currencyCode,
+    () => 0n,
   )
-  let savings = categorySlice(
-    incomeAmount,
-    allocation.savingsType,
-    allocation.savingsValue,
-  )
-  const investment = categorySlice(
-    incomeAmount,
-    allocation.investmentType,
-    allocation.investmentValue,
-  )
-  const guiltFreeSpending = categorySlice(
-    incomeAmount,
-    allocation.guiltFreeSpendingType,
-    allocation.guiltFreeSpendingValue,
-  )
-
-  const remainder =
-    incomeAmount - (fixedCosts + savings + investment + guiltFreeSpending)
-  savings += remainder
+  const fixedCosts = toD(alloc.fixedCosts)
+  const savings = toD(alloc.savings)
+  const investment = toD(alloc.investment)
+  const guiltFreeSpending = toD(alloc.guiltFreeSpending)
 
   return {
     income: incomeAmount,

@@ -539,8 +539,9 @@ export function FundsPageBento() {
               className="mt-2 max-w-2xl text-sm leading-relaxed"
               style={{ color: TOKENS.onSurfaceMuted }}
             >
-              Choose a percentage of recognized income or a fixed amount per category. Optional caps
-              limit how much can accumulate; overflow is steered into savings.
+              Choose a percentage of recognized income or a fixed monthly amount per category. Fixed
+              amounts are funded first and never exceed the income you log; optional caps limit how
+              much can accumulate, and any overflow is steered into savings.
             </p>
           </div>
         </div>

@@ -8,6 +8,7 @@ import {
 } from "@/lib/monthly-tracking"
 import {
   computeIncomeAllocationsMinor,
+  excludedIncomeSavingsAllocationMinor,
   incomeAllocationToApi,
   type CategoryKey,
   type IncomeAllocationMinor,
@@ -186,12 +187,28 @@ export async function GET(request: Request) {
       }
 
       const incomeMinor = coerceMinor(latestEntry.amount)
-      const alloc = computeIncomeAllocationsMinor(
-        incomeMinor,
-        fundAllocation,
-        currency,
-        () => 0n,
-      )
+      // Prefer the split actually stored on the entry: recomputing in
+      // isolation ignores earlier entries this month (fixed pillars, caps).
+      const hasStoredAlloc =
+        latestEntry.allocationFixedCosts != null ||
+        latestEntry.allocationSavings != null ||
+        latestEntry.allocationInvestment != null ||
+        latestEntry.allocationGuiltFreeSpending != null
+      const alloc = latestEntry.excludeFromAllocation
+        ? excludedIncomeSavingsAllocationMinor(incomeMinor)
+        : hasStoredAlloc
+          ? {
+              fixedCosts: coerceMinor(latestEntry.allocationFixedCosts),
+              savings: coerceMinor(latestEntry.allocationSavings),
+              investment: coerceMinor(latestEntry.allocationInvestment),
+              guiltFreeSpending: coerceMinor(latestEntry.allocationGuiltFreeSpending),
+            }
+          : computeIncomeAllocationsMinor(
+              incomeMinor,
+              fundAllocation,
+              currency,
+              () => 0n,
+            )
       const breakdown = incomeAllocationToApi(incomeMinor, alloc, currency)
 
       const allMonthEntries = await getCurrentMonthIncomeEntries(userId)

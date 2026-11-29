@@ -1,7 +1,8 @@
 import { addMinor, dollarsToMinor, type MinorAmount } from "@/lib/money"
 import {
-  multiplySharesByPriceMinor,
+  multiplySharesByUnitPrice,
   parseSharesInput,
+  parseUnitPrice,
   parseSharesOptional,
   type ShareCount,
 } from "@/lib/shares"
@@ -29,12 +30,19 @@ export function computeHoldingAmountMinor(
 
   if (input.numberOfShares != null && input.pricePerUnit != null) {
     const shares = parseSharesInput(input.numberOfShares)
-    const price = Number(input.pricePerUnit)
-    if (!Number.isFinite(price) || price <= 0) {
+    let price: { scaled: bigint }
+    try {
+      price = parseUnitPrice(input.pricePerUnit)
+    } catch {
       throw new Error("Price per unit must be greater than 0")
     }
-    const priceMinor = dollarsToMinor(price, currencyCode)
-    const lineMinor = multiplySharesByPriceMinor(shares, priceMinor)
+    if (price.scaled <= 0n) {
+      throw new Error("Price per unit must be greater than 0")
+    }
+    // Stored price column is whole minor units (display only); the line
+    // amount uses the exact price so sub-cent prices are not lost.
+    const priceMinor = multiplySharesByUnitPrice("1", input.pricePerUnit, currencyCode)
+    const lineMinor = multiplySharesByUnitPrice(shares, input.pricePerUnit, currencyCode)
     const amountMinor = addMinor(lineMinor, feeMinor > 0n ? feeMinor : 0n)
     return {
       amountMinor,

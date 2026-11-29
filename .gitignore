@@ -54,3 +54,5 @@ docs/superpowers
 prisma/scripts
 .playwright-mcp/
 supabase-backup.*
+# Local database backups (contain personal financial data)
+backups/

@@ -18,7 +18,12 @@ import {
   type InvestmentPanelMode,
 } from "@/components/investments/investment-shared"
 import { useFormatCurrency } from "@/hooks/use-format-currency"
-import { tryParseMoneyInput } from "@/lib/money-input"
+import {
+  computePurchaseTotalInput,
+  purchasePriceForEdit,
+  tryParseMoneyInput,
+  tryParseUnitPriceInput,
+} from "@/lib/money-input"
 import { getLocalDateString } from "@/lib/date-utils"
 import { parseSharesInput } from "@/lib/shares"
 import { toastError, toastSuccess } from "@/lib/app-toast"
@@ -371,7 +376,7 @@ export function useInvestmentsPage(status: string) {
         holdingName,
         originalAmount: purchase.amount,
       })
-      setEditPricePerUnit(purchase.pricePerUnit != null ? String(purchase.pricePerUnit) : "")
+      setEditPricePerUnit(purchasePriceForEdit(purchase, currencyCode))
       setEditNumberOfShares(purchase.numberOfShares ?? "")
       setEditBrokerageFee(purchase.brokerageFee ? String(purchase.brokerageFee) : "")
       setEditDate(
@@ -381,17 +386,16 @@ export function useInvestmentsPage(status: string) {
       )
       setFieldErrors({})
     },
-    []
+    [currencyCode]
   )
 
   const editCalculatedTotal = useMemo(() => {
-    const price = tryParseMoneyInput(editPricePerUnit, currencyCode)
-    const shares = parseFloat(editNumberOfShares)
-    const fee = editBrokerageFee ? tryParseMoneyInput(editBrokerageFee, currencyCode) : 0
-    if (price === null || Number.isNaN(shares) || price <= 0 || shares <= 0)
-      return ""
-    const total = price * shares + (fee === null || fee < 0 ? 0 : fee)
-    return total.toFixed(2)
+    return computePurchaseTotalInput(
+      editPricePerUnit,
+      editNumberOfShares,
+      editBrokerageFee,
+      currencyCode,
+    )
   }, [editPricePerUnit, editNumberOfShares, editBrokerageFee, currencyCode])
 
   const handleUpdatePurchase = async (e: React.FormEvent) => {
@@ -400,7 +404,7 @@ export function useInvestmentsPage(status: string) {
     setMessage(null)
 
     const nextErrors: InvestmentFieldErrors = {}
-    const numPrice = tryParseMoneyInput(editPricePerUnit, currencyCode)
+    const numPrice = tryParseUnitPriceInput(editPricePerUnit)
     let sharesStr = ""
     try {
       sharesStr = parseSharesInput(editNumberOfShares)
@@ -755,13 +759,7 @@ export function useInvestmentsPage(status: string) {
   }, [allHoldings])
 
   const calculatedTotal = useMemo(() => {
-    const price = tryParseMoneyInput(pricePerUnit, currencyCode)
-    const shares = parseFloat(numberOfShares)
-    const fee = brokerageFee ? tryParseMoneyInput(brokerageFee, currencyCode) : 0
-    if (price === null || Number.isNaN(shares) || price <= 0 || shares <= 0)
-      return ""
-    const total = price * shares + (fee === null || fee < 0 ? 0 : fee)
-    return total.toFixed(2)
+    return computePurchaseTotalInput(pricePerUnit, numberOfShares, brokerageFee, currencyCode)
   }, [pricePerUnit, numberOfShares, brokerageFee, currencyCode])
 
   const fetchMarketPrices = useCallback(async () => {
@@ -827,7 +825,7 @@ export function useInvestmentsPage(status: string) {
     if (!investmentName.trim()) {
       nextErrors.logInvestment = "Enter an investment name or ticker."
     }
-    const numPrice = tryParseMoneyInput(pricePerUnit, currencyCode)
+    const numPrice = tryParseUnitPriceInput(pricePerUnit)
     let sharesStr = ""
     try {
       sharesStr = parseSharesInput(numberOfShares)

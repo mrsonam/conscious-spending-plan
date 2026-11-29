@@ -18,18 +18,33 @@ export type CategoryKey = FundCategory
 
 export type IncomeAllocationMinor = Record<CategoryKey, MinorAmount>
 
-function allocateCategory(
+function isFixedCategory(
+  fundAllocation: FundAllocation,
+  category: CategoryKey
+): boolean {
+  const typeKey = `${category}Type` as keyof FundAllocation
+  return (fundAllocation[typeKey] as string) === "fixed"
+}
+
+/**
+ * What this entry would give the pillar before caps and the income limit.
+ * Fixed pillars are a monthly target: each entry only tops up what earlier
+ * entries this month have not already covered.
+ */
+function desiredCategoryAmount(
   fundAllocation: FundAllocation,
   category: CategoryKey,
-  incomeMinor: MinorAmount
+  incomeMinor: MinorAmount,
+  allocatedSoFar: MinorAmount
 ): MinorAmount {
-  const typeKey = `${category}Type` as keyof FundAllocation
-  const type = fundAllocation[typeKey] as string
-  if (type === "fixed") {
-    return fundCategoryFixedMinor(fundAllocation, category) ?? 0n
+  if (isFixedCategory(fundAllocation, category)) {
+    const monthlyTarget = fundCategoryFixedMinor(fundAllocation, category) ?? 0n
+    const outstanding = subtractMinor(monthlyTarget, allocatedSoFar)
+    return outstanding > 0n ? outstanding : 0n
   }
   const bps = fundCategoryPercentBps(fundAllocation, category)
-  return percentOfMinor(incomeMinor, bps / 100)
+  const amount = percentOfMinor(incomeMinor, bps / 100)
+  return amount > 0n ? amount : 0n
 }
 
 function categoryCap(
@@ -170,31 +185,70 @@ export function computeIncomeAllocationsMinor(
   getAllocatedFromIncomeSoFar: (cat: CategoryKey) => MinorAmount
 ): IncomeAllocationMinor {
   const amounts: IncomeAllocationMinor = {
-    fixedCosts: allocateCategory(fundAllocation, "fixedCosts", incomeMinor),
-    savings: allocateCategory(fundAllocation, "savings", incomeMinor),
-    investment: allocateCategory(fundAllocation, "investment", incomeMinor),
-    guiltFreeSpending: allocateCategory(
-      fundAllocation,
-      "guiltFreeSpending",
-      incomeMinor
-    ),
+    fixedCosts: 0n,
+    savings: 0n,
+    investment: 0n,
+    guiltFreeSpending: 0n,
   }
 
-  let excessPool = 0n
+  // Zero or negative income has nothing to split; keep the books balanced.
+  if (incomeMinor <= 0n) {
+    amounts.savings = incomeMinor
+    return amounts
+  }
+
+  // 1. Desired amount per pillar, limited by its cap. Cap excess is simply
+  //    left unassigned and falls through to savings in step 4.
+  const desired = {} as IncomeAllocationMinor
   for (const cat of FUND_CATEGORIES) {
-    const { amount, excess } = applyCap(
-      amounts[cat],
+    const soFar = getAllocatedFromIncomeSoFar(cat)
+    desired[cat] = applyCap(
+      desiredCategoryAmount(fundAllocation, cat, incomeMinor, soFar),
       categoryCap(fundAllocation, cat),
-      getAllocatedFromIncomeSoFar(cat)
-    )
-    amounts[cat] = amount
-    excessPool = addMinor(excessPool, excess)
+      soFar
+    ).amount
   }
 
-  if (excessPool > 0n) {
-    amounts.savings = addMinor(amounts.savings, excessPool)
+  // 2. Fixed pillars are commitments: fund them first, in pillar order,
+  //    never more than the income on hand.
+  let available = incomeMinor
+  for (const cat of FUND_CATEGORIES) {
+    if (!isFixedCategory(fundAllocation, cat)) continue
+    const take = desired[cat] < available ? desired[cat] : available
+    amounts[cat] = take
+    available = subtractMinor(available, take)
   }
 
+  // 3. Percentage pillars share what is left. If they ask for more than that
+  //    (e.g. percentages over 100%, or fixed pillars ate into the income),
+  //    scale them down proportionally so the split never exceeds the income.
+  const percentCats = FUND_CATEGORIES.filter(
+    (cat) => !isFixedCategory(fundAllocation, cat)
+  )
+  for (const cat of percentCats) amounts[cat] = desired[cat]
+  let shortfall = subtractMinor(
+    addMinor(...percentCats.map((cat) => desired[cat])),
+    available
+  )
+  // Savings is the overflow bucket, so it gives way first. This also absorbs
+  // per-pillar rounding (e.g. 40/20/20/20 of $1,524.28 rounds to 1¢ over).
+  if (shortfall > 0n && percentCats.includes("savings")) {
+    const fromSavings = shortfall < amounts.savings ? shortfall : amounts.savings
+    amounts.savings = subtractMinor(amounts.savings, fromSavings)
+    shortfall = subtractMinor(shortfall, fromSavings)
+  }
+  // Still over: scale the remaining percentage pillars down proportionally.
+  if (shortfall > 0n) {
+    const others = percentCats.filter((cat) => cat !== "savings")
+    const wanted = addMinor(...others.map((cat) => amounts[cat]))
+    const room = subtractMinor(wanted, shortfall)
+    for (const cat of others) {
+      amounts[cat] = wanted > 0n ? (amounts[cat] * room) / wanted : 0n
+    }
+  }
+
+  // 4. Whatever is left (rounding, caps, unassigned %) lands in savings, so
+  //    the four pillars always add up to exactly the income.
   const unallocated = subtractMinor(incomeMinor, assignmentTotal(amounts))
   if (unallocated > 0n) {
     amounts.savings = addMinor(amounts.savings, unallocated)
