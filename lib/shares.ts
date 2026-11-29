@@ -1,4 +1,4 @@
-import { dollarsToMinor, type MinorAmount } from "@/lib/money"
+import { minorUnitFactor, type MinorAmount } from "@/lib/money"
 
 const SHARES_PATTERN = /^\d+(\.\d+)?$/
 
@@ -114,15 +114,61 @@ export function multiplySharesByPriceMinor(
   return (numerator + divisor / 2n) / divisor
 }
 
+/** Most decimals kept for a per-unit price (sub-cent ETF/crypto/penny prices). */
+export const UNIT_PRICE_MAX_DECIMALS = 8
+
+const UNIT_PRICE_PATTERN = /^\d+(\.\d+)?$/
+
+/**
+ * Parse a per-unit price as an exact decimal (no rounding to cents).
+ * Accepts strings or numbers; numbers are read via `toFixed` so float noise
+ * and exponent notation never leak in.
+ */
+export function parseUnitPrice(value: unknown): { scaled: bigint; scale: number } {
+  let raw: string
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw new Error("Invalid price per unit")
+    raw = value.toFixed(UNIT_PRICE_MAX_DECIMALS)
+  } else if (typeof value === "string") {
+    raw = value.trim()
+  } else {
+    throw new Error("Invalid price per unit")
+  }
+  if (!UNIT_PRICE_PATTERN.test(raw)) throw new Error("Invalid price per unit")
+  const [intPart = "0", fracRaw = ""] = raw.split(".")
+  let frac = fracRaw
+  let roundUp = false
+  if (frac.length > UNIT_PRICE_MAX_DECIMALS) {
+    // Round half up at the last kept decimal.
+    roundUp = frac[UNIT_PRICE_MAX_DECIMALS] >= "5"
+    frac = frac.slice(0, UNIT_PRICE_MAX_DECIMALS)
+  }
+  const scaled = BigInt((intPart || "0") + frac) + (roundUp ? 1n : 0n)
+  return { scaled, scale: frac.length }
+}
+
+/**
+ * shares × exact unit price → line amount in minor units, rounded half away
+ * once at the very end (never rounds the price first).
+ */
+export function multiplySharesByUnitPrice(
+  shares: ShareCount,
+  price: unknown,
+  currencyCode: string,
+): MinorAmount {
+  const s = parseSharesScaled(shares)
+  const p = parseUnitPrice(price)
+  const factor = minorUnitFactor(currencyCode)
+  const numerator = s.scaled * p.scaled * factor
+  const divisor = 10n ** BigInt(s.scale + p.scale)
+  return (numerator + divisor / 2n) / divisor
+}
+
 /** shares × price (dollars) → minor, for legacy amount-only paths. */
 export function multiplySharesByPriceDollars(
   shares: ShareCount,
   priceDollars: number,
   currencyCode: string,
 ): MinorAmount {
-  const lineDollars = Number(shares) * priceDollars
-  if (!Number.isFinite(lineDollars)) {
-    throw new Error("Invalid share count or price")
-  }
-  return dollarsToMinor(lineDollars, currencyCode)
+  return multiplySharesByUnitPrice(shares, priceDollars, currencyCode)
 }

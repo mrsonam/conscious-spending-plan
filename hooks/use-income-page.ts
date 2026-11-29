@@ -640,7 +640,7 @@ export function useIncomePage(
       const optimisticBreakdown = computeOptimisticBreakdown(
         incomeAmount,
         allocation,
-        { allocateToBudget, account: selectedAccount },
+        { allocateToBudget, account: selectedAccount, currencyCode },
       )
 
       const patchEntry = (rows: IncomeEntry[]) =>
@@ -734,7 +734,7 @@ export function useIncomePage(
     const optimisticBreakdown = computeOptimisticBreakdown(
       incomeAmount,
       allocation,
-      { allocateToBudget, account: selectedAccount },
+      { allocateToBudget, account: selectedAccount, currencyCode },
     )
 
     applyOptimisticIncome(

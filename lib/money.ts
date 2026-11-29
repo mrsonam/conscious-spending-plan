@@ -38,16 +38,30 @@ export function minorUnitFactorNumber(currencyCode: string): number {
   return Number(minorUnitFactor(currencyCode))
 }
 
+const DECIMAL_PATTERN = /^[+-]?(\d+\.?\d*|\.\d+)$/
+
+/**
+ * Digits kept when turning a JS number into a decimal string. Enough to round
+ * correctly at the minor unit, few enough to drop float noise such as
+ * `0.1 + 0.2 - 0.3 = 5.55e-17`.
+ */
+const NUMBER_FRACTION_DIGITS = 8
+
 function normalizeDecimalInput(amount: string | number): string {
+  let raw: string
   if (typeof amount === "number") {
     if (!Number.isFinite(amount)) throw new Error("Invalid money amount")
-    return String(amount)
+    // `String(n)` switches to exponent notation for tiny/huge values
+    // ("5.55e-17"), which the digit parser below would misread as 5.55.
+    // `toFixed` always gives plain decimal digits below 1e21.
+    raw = amount.toFixed(NUMBER_FRACTION_DIGITS)
+  } else {
+    raw = amount.trim()
   }
-  const trimmed = amount.trim()
-  if (!trimmed || trimmed === "-" || trimmed === ".") {
+  if (!DECIMAL_PATTERN.test(raw)) {
     throw new Error("Invalid money amount")
   }
-  return trimmed
+  return raw.startsWith("+") ? raw.slice(1) : raw
 }
 
 /** Round half away from zero to integer minor units. */
@@ -69,7 +83,7 @@ export function dollarsToMinor(
   if (roundDigit >= "5") {
     minor += 1n
   }
-  return negative ? -minor : minor
+  return negative && minor !== 0n ? -minor : minor
 }
 
 /** Display-only: convert minor units to a JS number of major units. */
@@ -80,8 +94,12 @@ export function minorToDollars(minor: MinorAmount, currencyCode: string): number
   const whole = abs / factor
   const rem = abs % factor
   const exp = minorUnitExponent(currencyCode)
-  const frac = Number(rem) / Number(factor)
-  const major = Number(whole) + frac
+  // Parse the exact decimal string so the result is the closest double to
+  // the true value (adding `whole + rem / factor` can land one ulp off).
+  const major =
+    exp === 0
+      ? Number(whole)
+      : Number(`${whole}.${rem.toString().padStart(exp, "0")}`)
   return negative ? -major : major
 }
 

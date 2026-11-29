@@ -1,4 +1,3 @@
-import { addMonths } from "date-fns"
 
 export type PresetRecurringFrequency =
   | "weekly"
@@ -30,8 +29,37 @@ export function startOfDay(d: Date): Date {
   return x
 }
 
+/**
+ * Calendar-day arithmetic. Adding `days * 24h` breaks across daylight-saving
+ * changes (local midnight + 24h can land at 23:00 the previous day), so step
+ * the day-of-month instead and let `Date` normalise.
+ */
 export function addDays(date: Date, days: number): Date {
-  return startOfDay(new Date(date.getTime() + days * MS_DAY))
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days)
+}
+
+/** Whole calendar days from `b` to `a` (DST-safe). */
+function calendarDaysBetween(a: Date, b: Date): number {
+  const ua = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())
+  const ub = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate())
+  return Math.round((ua - ub) / MS_DAY)
+}
+
+function daysInMonth(year: number, month: number): number {
+  return new Date(year, month + 1, 0).getDate()
+}
+
+/**
+ * The charge day in a given month: the start day, or the month's last day
+ * when it is shorter (a 31st charge lands on 30 Apr / 28 Feb, not skipped).
+ */
+function monthlyOccurrence(year: number, month: number, targetDay: number): Date {
+  return new Date(year, month, Math.min(targetDay, daysInMonth(year, month)))
+}
+
+/** Yearly charge date; 29 Feb falls on 28 Feb in non-leap years. */
+function yearlyOccurrence(year: number, targetMonth: number, targetDay: number): Date {
+  return monthlyOccurrence(year, targetMonth, targetDay)
 }
 
 export function paymentsPerMonth(
@@ -155,27 +183,32 @@ export function nextChargeDate(
   if (stepDays) {
     let cur = new Date(start)
     while (cur.getTime() <= fromT) {
-      cur = new Date(cur.getTime() + stepDays * MS_DAY)
+      cur = addDays(cur, stepDays)
     }
     return cur
   }
 
   if (frequency === "monthly") {
-    const day = startDate.getDate()
-    let cur = new Date(startDate)
-    cur.setHours(0, 0, 0, 0)
+    const day = start.getDate()
+    let year = start.getFullYear()
+    let month = start.getMonth()
+    let cur = start
     while (cur.getTime() <= fromT) {
-      cur = addMonths(cur, 1)
-      const lastDay = new Date(cur.getFullYear(), cur.getMonth() + 1, 0).getDate()
-      cur.setDate(Math.min(day, lastDay))
+      month++
+      if (month > 11) {
+        month = 0
+        year++
+      }
+      cur = monthlyOccurrence(year, month, day)
     }
     return cur
   }
 
-  const cur = new Date(start.getFullYear(), start.getMonth(), start.getDate())
-  cur.setHours(0, 0, 0, 0)
+  let year = start.getFullYear()
+  let cur = start
   while (cur.getTime() <= fromT) {
-    cur.setFullYear(cur.getFullYear() + 1)
+    year++
+    cur = yearlyOccurrence(year, start.getMonth(), start.getDate())
   }
   return cur
 }
@@ -205,15 +238,21 @@ export function isDueOnDay(schedule: RecurringSchedule, day: Date): boolean {
 
   const stepDays = fixedIntervalDays(schedule.frequency, schedule.intervalDays)
   if (stepDays) {
-    const diff = Math.floor((d.getTime() - start.getTime()) / MS_DAY)
+    const diff = calendarDaysBetween(d, start)
     return diff >= 0 && diff % stepDays === 0
   }
 
   if (schedule.frequency === "monthly") {
-    return d.getDate() === start.getDate()
+    return (
+      d.getTime() ===
+      monthlyOccurrence(d.getFullYear(), d.getMonth(), start.getDate()).getTime()
+    )
   }
   if (schedule.frequency === "yearly") {
-    return d.getMonth() === start.getMonth() && d.getDate() === start.getDate()
+    return (
+      d.getTime() ===
+      yearlyOccurrence(d.getFullYear(), start.getMonth(), start.getDate()).getTime()
+    )
   }
   return false
 }
@@ -232,8 +271,7 @@ export function getDueDatesBetween(
 
   const stepDays = fixedIntervalDays(schedule.frequency, schedule.intervalDays)
   if (stepDays) {
-    const diffMs = after.getTime() - start.getTime()
-    const diffDays = Math.floor(diffMs / MS_DAY)
+    const diffDays = calendarDaysBetween(after, start)
     const cyclesElapsed = Math.max(0, Math.ceil(diffDays / stepDays))
     let candidate = addDays(start, cyclesElapsed * stepDays)
     if (candidate.getTime() <= after.getTime()) {
@@ -252,27 +290,14 @@ export function getDueDatesBetween(
     const targetDay = start.getDate()
     let year = after.getFullYear()
     let month = after.getMonth()
-    let candidate = startOfDay(new Date(year, month, targetDay))
-    if (candidate.getTime() <= after.getTime()) {
-      month++
-      if (month > 11) {
-        month = 0
-        year++
-      }
-    }
-    for (let i = 0; i < 100; i++) {
-      candidate = startOfDay(new Date(year, month, targetDay))
-      if (candidate.getDate() !== targetDay) {
-        month++
-        if (month > 11) {
-          month = 0
-          year++
-        }
-        continue
-      }
+    for (let i = 0; i < 1200; i++) {
+      const candidate = monthlyOccurrence(year, month, targetDay)
       if (candidate.getTime() > upTo.getTime()) break
-      if (isWithinRange(candidate, start, schedule.endDate)) {
-        dates.push(new Date(candidate))
+      if (
+        candidate.getTime() > after.getTime() &&
+        isWithinRange(candidate, start, schedule.endDate)
+      ) {
+        dates.push(candidate)
       }
       month++
       if (month > 11) {
@@ -287,12 +312,12 @@ export function getDueDatesBetween(
     const targetMonth = start.getMonth()
     const targetDay = start.getDate()
     let year = after.getFullYear()
-    let candidate = startOfDay(new Date(year, targetMonth, targetDay))
+    let candidate = yearlyOccurrence(year, targetMonth, targetDay)
     if (candidate.getTime() <= after.getTime()) {
       year++
     }
     for (let i = 0; i < 100; i++) {
-      candidate = startOfDay(new Date(year, targetMonth, targetDay))
+      candidate = yearlyOccurrence(year, targetMonth, targetDay)
       if (candidate.getTime() > upTo.getTime()) break
       if (isWithinRange(candidate, start, schedule.endDate)) {
         dates.push(new Date(candidate))

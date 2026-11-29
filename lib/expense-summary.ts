@@ -81,7 +81,12 @@ export async function getExpenseSummary(userId: string, referenceDate: Date = ne
     date: { gte: startPrevMonth, lte: endPrevMonth },
   }
 
-  const trailingRanges = trailingMonthRanges(now, TRAILING_MONTHS_FOR_AVERAGE)
+  // One extra month so the average can skip an in-progress current month
+  // and still cover six complete months.
+  const trailingRanges = trailingMonthRanges(now, TRAILING_MONTHS_FOR_AVERAGE + 1)
+  const today = new Date()
+  const referenceIsInProgress =
+    now.getFullYear() === today.getFullYear() && now.getMonth() === today.getMonth()
 
   const [
     monthAgg,
@@ -140,10 +145,16 @@ export async function getExpenseSummary(userId: string, referenceDate: Date = ne
   const currentMonthTotal = toD(monthAgg._sum.amount)
   const ytdTotal = toD(ytdAgg._sum.amount)
   const lastMonthExpenses = toD(prevAgg._sum.amount)
+  const trailingTotals = trailingMonthAggs.map((row) => toD(row._sum.amount))
+  // A partly-elapsed month would drag the average down, so only complete
+  // months count toward it.
   const averageMonthlySpending = computeAverageMonthlySpending(
-    trailingMonthAggs.map((row) => toD(row._sum.amount)),
+    referenceIsInProgress
+      ? trailingTotals.slice(1, TRAILING_MONTHS_FOR_AVERAGE + 1)
+      : trailingTotals.slice(0, TRAILING_MONTHS_FOR_AVERAGE),
   )
   const monthlyTotals = trailingMonthAggs
+    .slice(0, TRAILING_MONTHS_FOR_AVERAGE)
     .map((row, index) => ({
       month: monthKey(trailingRanges[index]!.monthStart),
       total: toD(row._sum.amount),
