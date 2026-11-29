@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
 import { moneyJsonResponse } from "@/lib/api-money-response"
 import { authFromRequest } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
@@ -99,6 +100,8 @@ export async function POST(request: Request) {
 
       return { dividend, incomeEntryId: incomeEntry.id }
     })
+
+    await safeRefreshClosingsAfterBackdatedWrite(authed.userId, currency, [dividendDate])
 
     return moneyJsonResponse(
       {

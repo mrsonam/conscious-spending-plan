@@ -7,6 +7,8 @@ import { parseMoneyFromApi, serializeMoneyForApi } from "@/lib/money-api"
 import { mapMoneyListToApi, AMOUNT_ONLY_FIELDS } from "@/lib/money-serialize"
 import { currencyFromSession } from "@/lib/user-currency"
 import { addMinor, coerceMinor } from "@/lib/money"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
+import { schedulePersistPreviousMonthClosing } from "@/lib/monthly-tracking"
 
 type BulkRow = {
   amount: unknown
@@ -150,6 +152,13 @@ export async function POST(request: Request) {
       },
       { timeout: 60000 }
     )
+
+    await safeRefreshClosingsAfterBackdatedWrite(
+      session.user.id,
+      currency,
+      rows.map((r) => r.date),
+    )
+    schedulePersistPreviousMonthClosing(session.user.id)
 
     return moneyJsonResponse(
       {

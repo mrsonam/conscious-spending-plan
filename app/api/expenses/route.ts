@@ -15,6 +15,7 @@ import { getUserDisplayCurrency } from "@/lib/user-currency"
 import { minorSumToDollars } from "@/lib/money-aggregates"
 import { schedulePersistPreviousMonthClosing } from "@/lib/monthly-tracking"
 import { validateGoalExpenseWithdrawal } from "@/lib/saving-goal-expense-link"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
 
 export async function GET(request: Request) {
   try {
@@ -349,6 +350,7 @@ export async function POST(request: Request) {
       return expense
     })
 
+    await safeRefreshClosingsAfterBackdatedWrite(userId, currency, [result.date])
     schedulePersistPreviousMonthClosing(userId)
 
     return moneyJsonResponse(
@@ -597,6 +599,7 @@ export async function PATCH(request: Request) {
       return updatedExpense
     })
 
+    await safeRefreshClosingsAfterBackdatedWrite(userId, currency, [existing.date, result.date])
     schedulePersistPreviousMonthClosing(userId)
 
     return moneyJsonResponse(
@@ -694,6 +697,13 @@ export async function DELETE(request: Request) {
         },
       })
     })
+
+    await safeRefreshClosingsAfterBackdatedWrite(
+      userId,
+      await getUserDisplayCurrency(userId),
+      [expense.date],
+    )
+    schedulePersistPreviousMonthClosing(userId)
 
     return NextResponse.json({ message: "Expense deleted successfully" })
   } catch (error) {

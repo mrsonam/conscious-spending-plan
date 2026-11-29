@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
+import { schedulePersistPreviousMonthClosing } from "@/lib/monthly-tracking"
 import { moneyJsonResponse } from "@/lib/api-money-response"
 import { authFromRequest } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
@@ -71,6 +73,9 @@ export async function POST(
         },
       })
     })
+
+    await safeRefreshClosingsAfterBackdatedWrite(authed.userId, currency, [date])
+    schedulePersistPreviousMonthClosing(authed.userId)
 
     return moneyJsonResponse(
       {

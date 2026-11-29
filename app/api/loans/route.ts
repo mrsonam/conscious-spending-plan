@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
 import { moneyJsonResponse } from "@/lib/api-money-response"
 import { authFromRequest } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
@@ -158,6 +159,8 @@ export async function POST(request: Request) {
       })
     })
 
+    await safeRefreshClosingsAfterBackdatedWrite(authed.userId, currency, [loanDate])
+
     return moneyJsonResponse(
       {
         loan: mapMoneyFieldsToApi(
@@ -271,6 +274,8 @@ export async function PATCH(request: Request) {
         },
       })
     })
+
+    await safeRefreshClosingsAfterBackdatedWrite(authed.userId, currency, [loan.date])
 
     return moneyJsonResponse(
       {

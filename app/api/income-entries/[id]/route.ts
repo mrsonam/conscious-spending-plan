@@ -1,4 +1,7 @@
 import { NextResponse } from "next/server"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
+import { upsertEnvelopeBalancesForMonth } from "@/lib/envelope-balance-recompute"
+import { schedulePersistPreviousMonthClosing } from "@/lib/monthly-tracking"
 import { authFromRequest } from "@/lib/api-auth"
 import { prisma } from "@/lib/prisma"
 import { moneyJsonResponse } from "@/lib/api-money-response"
@@ -193,6 +196,18 @@ export async function DELETE(
       },
       { timeout: 15000 }
     )
+
+    // The in-transaction subtraction above is a fast path; recompute the
+    // envelope from its sources so nothing is clamped, then re-carry any
+    // later months that started from this one.
+    try {
+      const currency = await getUserDisplayCurrency(authed.userId)
+      await upsertEnvelopeBalancesForMonth(authed.userId, targetMonth, targetYear, currency)
+      await safeRefreshClosingsAfterBackdatedWrite(authed.userId, currency, [incomeDate])
+      schedulePersistPreviousMonthClosing(authed.userId)
+    } catch (refreshErr) {
+      console.error("Failed to refresh tracking after income delete:", refreshErr)
+    }
 
     return NextResponse.json({ message: "Income entry deleted" })
   } catch (error) {
