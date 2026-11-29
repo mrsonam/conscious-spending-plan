@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
+import { getUserDisplayCurrency } from "@/lib/user-currency"
 import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/prisma"
 import { coerceMinor } from "@/lib/money"
@@ -62,6 +64,7 @@ async function processRecurringExpenses(userId?: string) {
 
     const amountMinor = coerceMinor(recurring.amount)
     const createdDates: string[] = []
+    const createdDays: Date[] = []
     const insufficientDates: string[] = []
 
     const account = recurring.account
@@ -121,6 +124,15 @@ async function processRecurringExpenses(userId?: string) {
       }
 
       createdDates.push(dateStr)
+      createdDays.push(dayStart)
+    }
+
+    if (createdDays.length > 0) {
+      await safeRefreshClosingsAfterBackdatedWrite(
+        recurring.userId,
+        await getUserDisplayCurrency(recurring.userId),
+        createdDays,
+      )
     }
 
     await prisma.recurringExpense.update({

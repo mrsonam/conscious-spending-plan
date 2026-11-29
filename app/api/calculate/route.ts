@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma"
 import { schedulePersistPreviousMonthClosing } from "@/lib/monthly-tracking"
 import { incomeAllocationToApi, excludedIncomeSavingsAllocationMinor } from "@/lib/income-allocation"
 import { logIncomeEntryForUser } from "@/lib/log-income-entry-server"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
 import { getUserDisplayCurrency } from "@/lib/user-currency"
 
 export async function POST(request: Request) {
@@ -32,6 +33,7 @@ export async function POST(request: Request) {
       allocateToBudget,
     })
 
+    await safeRefreshClosingsAfterBackdatedWrite(authed.userId, currency, [date])
     schedulePersistPreviousMonthClosing(authed.userId)
 
     let depositAccount = null

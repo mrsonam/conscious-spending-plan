@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
 import { dollarsToMinor } from "@/lib/money"
 import { logIncomeEntryForUser } from "@/lib/log-income-entry-server"
 import { mapCdrCategory } from "@/lib/redbark-category-map"
@@ -131,6 +132,14 @@ export async function syncRedbarkTransactions(
         errors++
       }
     }
+  }
+
+  if (created > 0) {
+    await safeRefreshClosingsAfterBackdatedWrite(
+      userId,
+      currency,
+      transactions.map((t) => t.local_date),
+    )
   }
 
   return { created, skipped, errors }

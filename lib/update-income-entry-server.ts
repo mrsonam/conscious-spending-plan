@@ -5,6 +5,7 @@ import {
 } from "@/lib/monthly-tracking"
 import { ensurePreTrackingSavingsBalances } from "@/lib/pre-tracking-savings"
 import { reallocateMonthIncomeForUser } from "@/lib/reallocate-month-income"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
 import {
   applySavingGoalCreditsForIncome,
   reverseSavingGoalCreditsForIncome,
@@ -128,6 +129,7 @@ export async function updateIncomeEntryForUser(
         await reallocateMonthIncomeForUser(userId, currency, month, year)
       }
     }
+    await safeRefreshClosingsAfterBackdatedWrite(userId, currency, [existing.date, input.date])
 
     const updated = await prisma.incomeEntry.findUnique({
       where: { id: entryId },

@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma"
-import { ensureMonthClosing } from "@/lib/monthly-tracking"
+import { ensureMonthClosing, getCurrentMonthYear } from "@/lib/monthly-tracking"
+import { upsertEnvelopeBalancesForMonth } from "@/lib/envelope-balance-recompute"
 import { reallocateMonthIncomeForUser } from "@/lib/reallocate-month-income"
 import {
   ensurePreTrackingSavingsBalances,
@@ -86,6 +87,57 @@ export async function refreshTrackingChain(
 
     if (cursor.month === end.month && cursor.year === end.year) break
     cursor = nextMonth(cursor)
+  }
+}
+
+function toCalendarMonth(value: Date | string | null | undefined): CalendarMonth | null {
+  if (value == null || value === "") return null
+  const d =
+    typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)
+      ? new Date(value + "T12:00:00")
+      : new Date(value)
+  if (Number.isNaN(d.getTime())) return null
+  return { month: d.getMonth() + 1, year: d.getFullYear() }
+}
+
+/**
+ * After an expense or income write dated in an earlier month, re-carry every
+ * closed month from there up to now: that month's closing, then the next
+ * month's envelope (which starts from that closing), and so on. Without this
+ * a back-dated receipt leaves stored closings stale and later months carry
+ * the wrong amount. Income splits are not touched.
+ */
+export async function refreshClosingsAfterBackdatedWrite(
+  userId: string,
+  currency: string,
+  dates: Array<Date | string | null | undefined>,
+) {
+  const current = getCurrentMonthYear()
+  const currentKey = monthKey(current)
+  const past = dates
+    .map(toCalendarMonth)
+    .filter((m): m is CalendarMonth => m != null && monthKey(m) < currentKey)
+    .sort((a, b) => monthKey(a).localeCompare(monthKey(b)))
+  if (past.length === 0) return
+
+  let cursor = past[0]
+  while (monthKey(cursor) < currentKey) {
+    await ensureMonthClosing(userId, cursor.month, cursor.year, currency)
+    cursor = nextMonth(cursor)
+    await upsertEnvelopeBalancesForMonth(userId, cursor.month, cursor.year, currency)
+  }
+}
+
+/** Same as above, but never fails the request that triggered it. */
+export async function safeRefreshClosingsAfterBackdatedWrite(
+  userId: string,
+  currency: string,
+  dates: Array<Date | string | null | undefined>,
+) {
+  try {
+    await refreshClosingsAfterBackdatedWrite(userId, currency, dates)
+  } catch (error) {
+    console.error("Failed to refresh month closings after back-dated write:", error)
   }
 }
 

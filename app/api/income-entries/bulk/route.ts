@@ -10,6 +10,7 @@ import { getUserDisplayCurrency } from "@/lib/user-currency"
 import { addMinor, coerceMinor } from "@/lib/money"
 import { schedulePersistPreviousMonthClosing } from "@/lib/monthly-tracking"
 import { reallocateMonthIncomeForUser } from "@/lib/reallocate-month-income"
+import { safeRefreshClosingsAfterBackdatedWrite } from "@/lib/category-tracking-refresh"
 import { applySavingGoalCreditsForIncome } from "@/lib/saving-goal-credits-server"
 
 type BulkIncomeRow = {
@@ -118,6 +119,11 @@ export async function POST(request: Request) {
       }
     }
 
+    await safeRefreshClosingsAfterBackdatedWrite(
+      userId,
+      currency,
+      sorted.map((r) => r.date),
+    )
     schedulePersistPreviousMonthClosing(userId)
 
     const created = await prisma.incomeEntry.findMany({
